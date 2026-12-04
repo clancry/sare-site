@@ -158,6 +158,7 @@ function toast(m){const t=h("div",{class:"toast"},m);document.body.append(t);set
 async function api(path,opts={}){const r=await fetch("/api/admin/"+path,{method:opts.method||(opts.body?"POST":"GET"),headers:{"Content-Type":"application/json"},body:opts.body?JSON.stringify(opts.body):undefined,credentials:"same-origin"});
   const j=await r.json().catch(()=>({}));if(r.status===401&&j.error==="auth"){S.data=null;render();throw new Error("auth")}if(!r.ok)throw new Error(j.error||"Erreur");return j}
 const ICON={
+ mail:'<path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/>',
  stats:'<path d="M4 20V10h3v10H4zm6.5 0V4h3v16h-3zM17 20v-7h3v7h-3z"/>',
  dash:'<path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/>',
  cal:'<path d="M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2H7zm-2 8h14v10H5V10z"/>',
@@ -183,9 +184,9 @@ const role=()=>S.data?.me?.role;
 const staffName=id=>(S.data.staff.find(s=>s.id===id)||{}).name||"";
 const VIEWS=()=>role()==="captain"
   ?[["dash","Mes sorties","dash"],["cal","Planning","cal"],["maint","Maintenance","wrench"],["me","Compte","me"]]
-  :[["dash","Tableau de bord","dash"],["cal","Calendrier","cal"],["book","Réservations","book"],["req","Demandes","inbox"],["clients","Clients","users"],["stats","Statistiques","stats"],
+  :[["dash","Tableau de bord","dash"],["cal","Calendrier","cal"],["book","Réservations","book"],["req","Demandes","inbox"],...(role()==="owner"&&S.data?.mailOn?[["mail",S.data.mailUnread?`Messages · ${S.data.mailUnread}`:"Messages","mail"]]:[]),["clients","Clients","users"],["stats","Statistiques","stats"],
     ...(role()==="owner"?[["maint","Maintenance","wrench"],["exp","Frais & résultats","euro"],["team","Équipe","team"],["settings","Paramètres","gear"]]:[]),["me","Compte","me"]];
-async function load(){try{S.data=await api("data")}catch(e){if(e.message!=="auth")toast(e.message)}render()}
+async function load(){try{S.data=await api("data");try{navigator.setAppBadge?.(S.data.mailUnread||0)}catch{}}catch(e){if(e.message!=="auth")toast(e.message)}render()}
 function go(v){S.view=v;location.hash=v;render();window.scrollTo(0,0)}
 
 /* ---------- login / invite ---------- */
@@ -239,12 +240,12 @@ function render(){
   const side=h("aside",{class:"side"},h("a",{class:"brand",href:"/",target:"_blank",rel:"noopener",title:"Voir le site",style:"text-decoration:none"},"SARE",h("small",{},"CARIBBEAN BREEZE")),nav,
     h("a",{class:"site-link",href:"/",target:"_blank",rel:"noopener"},"↗ Voir le site"),
     h("div",{class:"who"},h("b",{},S.data.me.name||S.data.me.email),ROLE[role()]));
-  const tabs=h("nav",{class:"tabbar"},v.filter(x=>role()==="captain"||["dash","cal","book","req","me"].includes(x[0])).map(([k,l,i])=>h("a",{href:"#"+k,class:S.view===k?"on":"",onclick:e=>{e.preventDefault();go(k)}},svg(i),(l==="Mes sorties"?"Sorties":l==="Tableau de bord"?"Accueil":l.split(" ")[0]))));
+  const tabs=h("nav",{class:"tabbar"},v.filter(x=>role()==="captain"||["dash","cal","book","req","mail","me"].includes(x[0])).map(([k,l,i])=>h("a",{href:"#"+k,class:S.view===k?"on":"",onclick:e=>{e.preventDefault();go(k)}},svg(i),(l==="Mes sorties"?"Sorties":l==="Tableau de bord"?"Accueil":l.split(" ")[0]))));
   const main=h("main",{class:"main"},h("div",{class:"mtop"},h("a",{class:"brand",href:"/",target:"_blank",rel:"noopener",style:"text-decoration:none"},"SARE ",h("span",{style:"font:500 10px var(--body);letter-spacing:.1em;color:var(--mist);vertical-align:middle"},"↗ SITE")),h("span",{class:"small",style:"color:var(--mist)"},ROLE[role()])));
-  const fn={dash:role()==="captain"?viewCaptainDash:viewDash,cal:viewCal,book:viewBookings,req:viewRequests,clients:viewClients,maint:viewMaint,exp:viewExpenses,team:viewTeam,settings:viewSettings,stats:viewStats,me:viewMe}[S.view];
+  const fn={dash:role()==="captain"?viewCaptainDash:viewDash,cal:viewCal,book:viewBookings,req:viewRequests,clients:viewClients,maint:viewMaint,exp:viewExpenses,team:viewTeam,settings:viewSettings,stats:viewStats,mail:viewMail,me:viewMe}[S.view];
   main.append(...[].concat(fn()).flat(9).filter(x=>x!=null&&x!==false));
   // extra mobile links for owner sections hidden from tabbar
-  if(role()!=="captain"&&innerWidth<=900&&S.view==="me"){main.append(h("div",{class:"grid",style:"margin-top:18px"},v.filter(x=>!["dash","cal","book","req","me"].includes(x[0])).map(([k,l])=>h("button",{class:"btn line",onclick:()=>go(k)},l))))}
+  if(role()!=="captain"&&innerWidth<=900&&S.view==="me"){main.append(h("div",{class:"grid",style:"margin-top:18px"},v.filter(x=>!["dash","cal","book","req","mail","me"].includes(x[0])).map(([k,l])=>h("button",{class:"btn line",onclick:()=>go(k)},l))))}
   root.append(h("div",{class:"app"},side,main),tabs);
 }
 const topBar=(eyebrow,title,...actions)=>h("div",{class:"top"},h("div",{},h("div",{class:"eyebrow"},eyebrow),h("h1",{},title)),h("div",{class:"actions"},actions));
@@ -438,6 +439,41 @@ function openRequest(r){
     h("div",{class:"bar"},/@/.test(contact)?h("a",{class:"btn sm line",href:"mailto:"+contact},"Répondre par e-mail"):h("a",{class:"btn sm line",target:"_blank",href:waLink(contact)},"WhatsApp"))],
     [h("button",{class:"btn sm danger",onclick:async()=>{if(!confirm("Supprimer définitivement cette demande ?"))return;await api("requests/delete",{body:{key:r.key}});closePanel();toast("Demande supprimée");load()}},"Supprimer"),
      h("button",{class:"btn sm line",onclick:async()=>{await api("requests/archive",{body:{key:r.key,archived:!r.archived}});closePanel();load()}},r.archived?"Remettre à traiter":"Marquer traitée"),h("button",{class:"btn",onclick:toBooking},"Créer la réservation")]);
+}
+
+/* ---------- mailbox (contact@) ---------- */
+S.mfilter="all";S.mail=null;
+const fdt=iso=>{const d=new Date(iso),t=new Date();return d.toDateString()===t.toDateString()?d.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}):d.toLocaleDateString("fr-FR",{day:"numeric",month:"short"})};
+async function refreshMail(){try{S.mail=await api("mail");S.data.mailUnread=S.mail.unread;try{navigator.setAppBadge?.(S.mail.unread||0)}catch{}}catch(e){S.mail={error:e.message,items:[]}}}
+function viewMail(){
+  const box=h("div",{},h("div",{class:"empty"},"Chargement…"));
+  const draw=()=>{box.innerHTML="";const M=S.mail||{items:[]};
+    if(M.state&&M.state.status!=="on")box.append(h("div",{class:"card",style:"margin-bottom:12px"},h("p",{class:"small muted",style:"margin:0"},M.state.status==="off"?"La boîte e-mail n’est pas connectée.":"Connexion à la boîte "+(M.state.account||"")+" en cours…"+(M.state.error?" ("+M.state.error+")":""))));
+    let L=M.items||[];if(S.mfilter==="unread")L=L.filter(x=>!x.seen);
+    box.append(h("div",{class:"pills"},[["all","Tous"],["unread","Non lus"+(M.unread?" ("+M.unread+")":"")]].map(([k,l])=>h("button",{class:"pill"+(S.mfilter===k?" on":""),onclick:()=>{S.mfilter=k;draw()}},l))),
+      h("div",{class:"list"},L.length?L.map(m=>h("div",{class:"row",onclick:()=>openMail(m.uid)},
+        h("div",{class:"d"},h("b",{style:m.seen?"font-weight:400":""},fdt(m.date)),m.seen?"":"non lu"),
+        h("div",{class:"t"},h("b",{style:m.seen?"font-weight:400;color:var(--muted)":"font-weight:600"},(m.from.name||m.from.address)+" · "+m.subject),h("span",{},(m.files?.length?"📎 ":"")+m.snippet)))):h("div",{class:"empty"},M.error||"Aucun message.")));};
+  refreshMail().then(draw);
+  clearInterval(S.mailTimer);S.mailTimer=setInterval(()=>{if(S.view!=="mail"){clearInterval(S.mailTimer);return}if(!document.querySelector(".ov"))refreshMail().then(draw)},60000);
+  return [topBar(S.mail?.state?.account||"contact@sare-exclusive.com","Messages",h("button",{class:"btn sm line",onclick:()=>refreshMail().then(draw)},"Actualiser")),box];
+}
+async function openMail(uid){
+  let m;try{m=await api("mail/"+uid)}catch(e){toast(e.message);return}
+  const ta=h("textarea",{rows:6,style:"width:100%;font:inherit;padding:10px;border:1px solid var(--line);box-sizing:border-box",placeholder:"Votre réponse…"}),err=h("div",{class:"err"});
+  const gm=`https://mail.google.com/mail/u/${encodeURIComponent(S.mail?.state?.account||"")}/#search/rfc822msgid%3A${encodeURIComponent(m.msgId||"")}`;
+  const who=a=>a.map(x=>x.name?`${x.name} <${x.address}>`:x.address).join(", ");
+  panel(m.subject,"De "+(m.from.name||m.from.address)+" · "+new Date(m.date).toLocaleString("fr-FR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}),[
+    h("dl",{class:"kv"},h("dt",{},"De"),h("dd",{},who([m.from])),h("dt",{},"À"),h("dd",{},who(m.to)||"—"),m.cc?.length?[h("dt",{},"Cc"),h("dd",{},who(m.cc))]:null),
+    h("div",{style:"white-space:pre-wrap;line-height:1.55;margin:16px 0;overflow-wrap:anywhere"},m.text||"(message sans texte)"),
+    m.files?.length?h("p",{class:"small muted"},"📎 "+m.files.map(f=>f.name).join(", ")+" — à ouvrir dans Gmail."):null,
+    (m.replies||[]).map(r=>h("div",{class:"card",style:"margin-bottom:10px;background:#f5f3ef"},h("div",{class:"eyebrow"},"Réponse envoyée · "+new Date(r.at).toLocaleString("fr-FR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})),h("div",{style:"white-space:pre-wrap"},r.text))),
+    h("div",{class:"grid",style:"margin-top:10px"},h("label",{class:"small muted"},"Répondre à "+(m.replyTo?.address||m.from.address)),ta,err,
+      h("div",{class:"bar"},h("button",{class:"btn",onclick:async e=>{err.textContent="";e.target.disabled=true;try{await api("mail/"+uid+"/reply",{body:{text:ta.value}});toast("Réponse envoyée");closePanel();openMail(uid)}catch(x){err.textContent=x.message;e.target.disabled=false}}},"Envoyer"),
+        h("a",{class:"btn sm line",href:gm,target:"_blank",rel:"noopener"},"Ouvrir dans Gmail")))],
+    [h("button",{class:"btn sm ghost",onclick:async()=>{await api("mail/"+uid+"/unread",{body:{}});closePanel();go("mail")}},"Marquer non lu"),
+     h("button",{class:"btn sm ghost",onclick:async()=>{if(!confirm("Retirer ce message de l’app ? Il reste dans Gmail."))return;await api("mail/"+uid+"/hide",{body:{}});closePanel();go("mail")}},"Retirer")]);
+  refreshMail();
 }
 
 /* ---------- clients ---------- */

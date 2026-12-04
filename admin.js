@@ -75,7 +75,7 @@ function bundle(u) {
   out.requests = ctx.readRequests().filter(r => !del.has(ctx.keyOf(r))).map(r => ({ ...r, key: ctx.keyOf(r), archived: archived.has(ctx.keyOf(r)) })).reverse();
   out.lastBackup = db.meta.lastBackup || "";
   out.settings = { cardFeePct: db.settings.cardFeePct, depositPct: db.settings.depositPct, wireDiscountPct: db.settings.wireDiscountPct, hasBank: !!db.settings.bank.iban };
-  if (u.role === "owner") { out.maintenance = db.maintenance; out.expenses = db.expenses; out.users = db.users.map(pubUser); out.settings = db.settings; }
+  if (u.role === "owner") { out.mailUnread = ctx.mailbox ? ctx.mailbox.unread() : 0; out.mailOn = !!ctx.mailbox; out.maintenance = db.maintenance; out.expenses = db.expenses; out.users = db.users.map(pubUser); out.settings = db.settings; }
   return out;
 }
 
@@ -231,6 +231,9 @@ async function pushTo(users, payload) {
   if (dirty) save();
 }
 const pushStaff = (roles, payload) => pushTo(db.users.filter(u => u.active !== false && roles.includes(u.role) && u.push?.length), payload);
+export async function pushMail(it) {
+  await pushStaff(["owner"], { title: `✉ ${it.from.name || it.from.address}`, body: it.subject + (it.snippet ? " — " + it.snippet.slice(0, 90) : ""), url: "/admin#mail", tag: "mail-" + it.uid });
+}
 export async function pushNewRequest(r) {
   const tender = r.type === "tender";
   const when = tender ? [r.from, r.to].filter(Boolean).join(" → ") : (r.date || "");
@@ -303,6 +306,26 @@ export async function handle(req, res, url, ip) {
       Object.assign(u, hash(String(b.next))); u.sv = (u.sv || 0) + 1; save(); setCookie(res, makeSession(u), 30 * 86400); return json(res, 200, { ok: true });
     }
 
+    if (p.startsWith("/api/admin/mail")) {
+      const mb = ctx.mailbox; if (u.role !== "owner" || !mb) return json(res, 403, { error: "forbidden" });
+      if (p === "/api/admin/mail" && m === "GET") return json(res, 200, { state: mb.state(), items: mb.list(), unread: mb.unread() });
+      const mm = p.match(/^\/api\/admin\/mail\/(\d+)(?:\/(reply|hide|unread))?$/); if (!mm) return json(res, 404, { error: "not found" });
+      const it = mb.get(mm[1]); if (!it) return json(res, 404, { error: "Message introuvable." });
+      if (!mm[2] && m === "GET") { if (!it.seen) await mb.markSeen(it.uid); return json(res, 200, it); }
+      if (mm[2] === "unread" && m === "POST") { await mb.markSeen(it.uid, false); return json(res, 200, { ok: true }); }
+      if (mm[2] === "hide" && m === "POST") { mb.hide(it.uid); return json(res, 200, { ok: true }); }
+      if (mm[2] === "reply" && m === "POST") {
+        const b = await body(req); const text = String(b.text || "").trim(); if (!text) return json(res, 400, { error: "Message vide." });
+        if (!ctx.mailer) return json(res, 503, { error: "L’envoi d’e-mails n’est pas configuré." });
+        const to = (it.replyTo?.address || it.from.address); if (!/@/.test(to)) return json(res, 400, { error: "Adresse de l’expéditeur inconnue." });
+        const subject = /^re\s*:/i.test(it.subject) ? it.subject : "Re: " + it.subject;
+        const quoted = `\n\n— Le ${new Date(it.date).toLocaleString("fr-FR", { timeZone: "America/Puerto_Rico" })}, ${it.from.name || it.from.address} a écrit :\n` + it.text.split("\n").slice(0, 80).map(l => "> " + l).join("\n");
+        await ctx.mailer.sendMail({ from: ctx.MAIL_FROM, to, subject, text: text + quoted, inReplyTo: it.msgId || undefined, references: [...(it.refs || []), it.msgId].filter(Boolean).join(" ") || undefined });
+        mb.addReply(it.uid, { at: now(), by: u.name || u.email, text }); if (!it.seen) await mb.markSeen(it.uid);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 405, { error: "method" });
+    }
     if (p === "/api/admin/push/key" && m === "GET") return json(res, 200, { key: VAPID?.publicKey || null, on: (u.push || []).length });
     if (p === "/api/admin/push/subscribe" && m === "POST") {
       const b = await body(req); const sub = b.sub;

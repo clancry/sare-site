@@ -8,6 +8,7 @@ import nodemailer from "nodemailer";
 import * as tpl from "./mailtpl.js";
 import * as admin from "./admin.js";
 import * as stats from "./stats.js";
+import * as mailbox from "./mailbox.js";
 
 const PORT = process.env.PORT || 3000;
 const PUB = path.join(path.dirname(new URL(import.meta.url).pathname), "public");
@@ -163,7 +164,8 @@ async function getRates() {
 { const V = ["home", "yacht", "charter", "tender", "voyages", "crew", "clearance", "book"], map = {};
   Object.keys(HEADS).forEach((k, i) => { const l = (k.match(/^\/(fr|es|ru|pt|nl)(\/|$)/) || [, "en"])[1]; map[k.replace(/\/$/, "") || "/"] = V[i % 8] + "|" + l; });
   stats.init(DATA_DIR, p => map[p.replace(/\/$/, "") || "/"]); }
-admin.init({ stats: stats.summary, DATA_DIR, ADMIN_PASSWORD, NOTIFY_TO, MAIL_FROM, SITE, mailer, readRequests: readAll, readPays, addPay, keyOf, createDepositLink, stripeReady: () => !!STRIPE_KEY });
+if (process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MAILBOX !== "off") mailbox.init({ DATA_DIR, user: process.env.SMTP_USER, pass: process.env.SMTP_PASS, self: [MAIL_FROM, NOTIFY_TO], notify: it => admin.pushMail(it) });
+admin.init({ mailbox: process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MAILBOX !== "off" ? mailbox : null, stats: stats.summary, DATA_DIR, ADMIN_PASSWORD, NOTIFY_TO, MAIL_FROM, SITE, mailer, readRequests: readAll, readPays, addPay, keyOf, createDepositLink, stripeReady: () => !!STRIPE_KEY });
 
 const safeDecode = s => { try { return decodeURIComponent(s); } catch { return null; } };
 process.on("uncaughtException", e => console.error("uncaught:", e && e.stack || e));
