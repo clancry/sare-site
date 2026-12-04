@@ -9,6 +9,7 @@ import * as tpl from "./mailtpl.js";
 import * as admin from "./admin.js";
 import * as stats from "./stats.js";
 import * as mailbox from "./mailbox.js";
+import * as pages from "./pages.js";
 
 const PORT = process.env.PORT || 3000;
 const PUB = path.join(path.dirname(new URL(import.meta.url).pathname), "public");
@@ -21,8 +22,16 @@ const HEADS = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.m
 const BODY = fs.readFileSync(path.join(PUB, "_body.html"), "utf8");
 const I18N_DIR = path.join(PUB, "i18n"), LJSON = {};
 for (const l of ["en", "fr", "es", "ru", "pt", "nl"]) { try { LJSON[l] = fs.readFileSync(path.join(I18N_DIR, l + ".json"), "utf8"); } catch {} }
-const bodyFor = l => BODY.replace("__I18NDATA__", () => "{" + ['"en":' + LJSON.en, l !== "en" && LJSON[l] ? `"${l}":` + LJSON[l] : ""].filter(Boolean).join(",").replace(/<\//g, "<\\/") + "}");
+const bodyFor = l => BODY.replace("<!--GUIDES-->", () => pages.footerLinks(l)).replace("__I18NDATA__", () => "{" + ['"en":' + LJSON.en, l !== "en" && LJSON[l] ? `"${l}":` + LJSON[l] : ""].filter(Boolean).join(",").replace(/<\//g, "<\\/") + "}");
 const PAGE_CACHE = new Map();
+function sendHtml(req, res, html, cacheKey, ttl = 0) {
+  const enc = String(req.headers["accept-encoding"] || ""), kind = /\bbr\b/.test(enc) ? "br" : /gzip/.test(enc) ? "gzip" : "";
+  const ck = cacheKey && cacheKey + "|" + kind; let c = ck && PAGE_CACHE.get(ck);
+  if (c && c.exp && c.exp < Date.now()) c = null;
+  if (!c) { const raw = Buffer.from(html()); const buf = kind === "br" ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }) : kind === "gzip" ? zlib.gzipSync(raw, { level: 9 }) : raw; c = { buf, exp: ttl ? Date.now() + ttl : 0 }; if (ck) PAGE_CACHE.set(ck, c); }
+  const h = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": ttl ? "public, max-age=300" : "no-cache", "Vary": "Accept-Encoding" }; if (kind) h["Content-Encoding"] = kind;
+  res.writeHead(200, h); res.end(c.buf || c);
+}
 function sendPage(req, res, key) {
   const enc = String(req.headers["accept-encoding"] || ""), kind = /\bbr\b/.test(enc) ? "br" : /gzip/.test(enc) ? "gzip" : "";
   let c = PAGE_CACHE.get(key + "|" + kind);
@@ -166,6 +175,7 @@ async function getRates() {
   stats.init(DATA_DIR, p => map[p.replace(/\/$/, "") || "/"]); }
 if (process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MAILBOX !== "off") mailbox.init({ DATA_DIR, user: process.env.SMTP_USER, pass: process.env.SMTP_PASS, self: [MAIL_FROM, NOTIFY_TO], notify: it => admin.pushMail(it) });
 admin.init({ mailbox: process.env.SMTP_USER && process.env.SMTP_PASS && process.env.MAILBOX !== "off" ? mailbox : null, stats: stats.summary, DATA_DIR, ADMIN_PASSWORD, NOTIFY_TO, MAIL_FROM, SITE, mailer, readRequests: readAll, readPays, addPay, keyOf, createDepositLink, stripeReady: () => !!STRIPE_KEY });
+pages.init({ PUB, HEADS, busy: admin.busyDays });
 
 const safeDecode = s => { try { return decodeURIComponent(s); } catch { return null; } };
 process.on("uncaughtException", e => console.error("uncaught:", e && e.stack || e));
@@ -250,7 +260,15 @@ async function handleRequest(req, res) {
     const key = HEADS[p] ? p : (HEADS[lp] ? lp : null);
     if (key && key !== p) { res.writeHead(301, { Location: key + url.search }); return res.end(); }
     if (key) return sendPage(req, res, key);
+    const pg = pages.match(p);
+    if (typeof pg === "string" && pg.startsWith("redirect:")) { res.writeHead(301, { Location: pg.slice(9) }); return res.end(); }
+    if (pg) { if (p !== lp && lp) { res.writeHead(301, { Location: lp + url.search }); return res.end(); } return sendHtml(req, res, pg, "pg:" + lp, pages.isDynamic(lp) ? 300e3 : 0); }
     res.writeHead(301, { Location: "/" }); return res.end();
+  }
+  if (url.pathname === "/sitemap.xml") {
+    let xml = ""; try { xml = fs.readFileSync(path.join(PUB, "sitemap.xml"), "utf8"); } catch {}
+    xml = xml.replace("</urlset>", pages.sitemapXml() + "</urlset>");
+    res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" }); return res.end(xml);
   }
   if (url.pathname === "/_body.html") { res.writeHead(404); return res.end("Not found"); }
   if (url.pathname === "/" && HEADS["/"]) return sendPage(req, res, "/");
