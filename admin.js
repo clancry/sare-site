@@ -35,7 +35,7 @@ function hash(pw, salt = crypto.randomBytes(16).toString("hex")) { return { salt
 function check(pw, u) { if (!u.hash) return false; const h = crypto.scryptSync(pw, u.salt, 64); const b = Buffer.from(u.hash, "hex"); return b.length === h.length && crypto.timingSafeEqual(b, h); }
 function sign(v) { return crypto.createHmac("sha256", db.meta.secret).update(v).digest("base64url"); }
 function makeSession(u) { const p = Buffer.from(JSON.stringify({ u: u.id, e: Date.now() + 30 * 864e5, v: u.sv || 0 })).toString("base64url"); return p + "." + sign(p); }
-function cookies(req) { return Object.fromEntries((req.headers.cookie || "").split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf("="); return [c.slice(0, i), decodeURIComponent(c.slice(i + 1))]; })); }
+function cookies(req) { return Object.fromEntries((req.headers.cookie || "").split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf("="); let v = c.slice(i + 1); try { v = decodeURIComponent(v); } catch {} return [c.slice(0, i), v]; })); }
 function currentUser(req) {
   const t = cookies(req).sare_s; if (!t) return null;
   const [p, s] = t.split("."); if (!p || !s || sign(p) !== s) return null;

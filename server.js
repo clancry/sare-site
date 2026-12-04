@@ -165,8 +165,19 @@ async function getRates() {
   stats.init(DATA_DIR, p => map[p.replace(/\/$/, "") || "/"]); }
 admin.init({ stats: stats.summary, DATA_DIR, ADMIN_PASSWORD, NOTIFY_TO, MAIL_FROM, SITE, mailer, readRequests: readAll, readPays, addPay, keyOf, createDepositLink, stripeReady: () => !!STRIPE_KEY });
 
+const safeDecode = s => { try { return decodeURIComponent(s); } catch { return null; } };
+process.on("uncaughtException", e => console.error("uncaught:", e && e.stack || e));
+process.on("unhandledRejection", e => console.error("unhandled rejection:", e && e.stack || e));
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://x");
+  try { await handleRequest(req, res); }
+  catch (e) {
+    console.error("request error:", req.method, req.url, e && e.message);
+    if (!res.headersSent) { res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" }); }
+    try { res.end("Bad request"); } catch {}
+  }
+});
+async function handleRequest(req, res) {
+  let url; try { url = new URL(req.url, "http://x"); } catch { res.writeHead(400); return res.end("Bad request"); }
   const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   if (await admin.handle(req, res, url, ip)) return;
   if (url.pathname === "/admin" || url.pathname === "/admin/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Robots-Tag": "noindex", "X-Frame-Options": "DENY" }); return fs.createReadStream(path.join(PUB, "admin.html")).pipe(res); }
@@ -230,7 +241,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/healthz") { res.writeHead(200); return res.end("ok"); }
   if (url.pathname === "/robots.txt") { res.writeHead(200, { "Content-Type": "text/plain" }); return res.end("User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: https://www.sare-exclusive.com/sitemap.xml\n"); }
   if (!path.extname(url.pathname) && url.pathname !== "/") {
-    let p = decodeURIComponent(url.pathname);
+    let p = safeDecode(url.pathname); if (p === null) { res.writeHead(400, { "Content-Type": "text/plain" }); return res.end("Bad request"); }
     const lp = p.replace(/\/+$/, "");
     if (/^\/(fr|es|ru|pt|nl)$/.test(lp) && p !== lp + "/") { res.writeHead(301, { Location: lp + "/" + url.search }); return res.end(); }
     const key = HEADS[p] ? p : (HEADS[lp] ? lp : null);
@@ -247,11 +258,11 @@ const server = http.createServer(async (req, res) => {
     const h = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=31536000, immutable", "Vary": "Accept-Encoding" }; if (kind) h["Content-Encoding"] = kind;
     res.writeHead(200, h); return res.end(c);
   }
-  let p = decodeURIComponent(url.pathname); if (p === "/" || !path.extname(p)) p = "/index.html";
+  let p = safeDecode(url.pathname); if (p === null) { res.writeHead(400, { "Content-Type": "text/plain" }); return res.end("Bad request"); } if (p === "/" || !path.extname(p)) p = "/index.html";
   const f = path.join(PUB, path.normalize(p).replace(/^(\.\.[/\\])+/, ""));
   if (!f.startsWith(PUB) || !fs.existsSync(f)) { res.writeHead(404); return res.end("Not found"); }
   const ext = path.extname(f);
   res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=604800", "X-Content-Type-Options": "nosniff" });
-  fs.createReadStream(f).pipe(res);
-});
+  fs.createReadStream(f).on("error", () => { try { res.end(); } catch {} }).pipe(res);
+}
 server.listen(PORT, () => console.log("SARE listening on", PORT, "mail:", mailer ? "on" : "off", "stripe:", STRIPE_KEY ? (STRIPE_KEY.startsWith("sk_live") ? "live" : "test") : "off"));
