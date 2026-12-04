@@ -46,7 +46,7 @@ const mailer = process.env.SMTP_HOST ? nodemailer.createTransport({
   auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
 }) : null;
 
-const TYPES = { ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8", ".xml": "application/xml", ".pdf": "application/pdf", ".json": "application/json; charset=utf-8" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8", ".xml": "application/xml", ".pdf": "application/pdf", ".json": "application/json; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".webmanifest": "application/manifest+json" };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const hits = new Map();
 function limited(ip) { const now = Date.now(); const a = (hits.get(ip) || []).filter(t => now - t < 3600e3); a.push(now); hits.set(ip, a); return a.length > 20; }
@@ -194,6 +194,7 @@ async function handleRequest(req, res) {
     r.receivedAt = new Date().toISOString(); r.ip = ip;
     fs.appendFileSync(FILE, JSON.stringify(r) + "\n");
     notify(r);
+    admin.pushNewRequest(r).catch(e => console.error("push", e.message));
     res.writeHead(200, { "Content-Type": "application/json" }); return res.end('{"ok":true}');
   }
   if (req.method === "POST" && url.pathname === "/api/stripe/webhook") {
@@ -262,7 +263,7 @@ async function handleRequest(req, res) {
   const f = path.join(PUB, path.normalize(p).replace(/^(\.\.[/\\])+/, ""));
   if (!f.startsWith(PUB) || !fs.existsSync(f)) { res.writeHead(404); return res.end("Not found"); }
   const ext = path.extname(f);
-  res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=604800", "X-Content-Type-Options": "nosniff" });
+  res.writeHead(200, { "Content-Type": TYPES[ext] || "application/octet-stream", "Cache-Control": (ext === ".html" || ext === ".js" || ext === ".webmanifest") ? "no-cache" : "public, max-age=604800", "X-Content-Type-Options": "nosniff" });
   fs.createReadStream(f).on("error", () => { try { res.end(); } catch {} }).pipe(res);
 }
 server.listen(PORT, () => console.log("SARE listening on", PORT, "mail:", mailer ? "on" : "off", "stripe:", STRIPE_KEY ? (STRIPE_KEY.startsWith("sk_live") ? "live" : "test") : "off"));

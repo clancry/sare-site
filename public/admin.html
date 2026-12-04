@@ -6,6 +6,13 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#25252c">
 <title>SARE · Back office</title>
+<link rel="manifest" href="/admin.webmanifest">
+<link rel="apple-touch-icon" href="/img/app-180.png">
+<meta name="theme-color" content="#25252C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SARE">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 fill=%22%2325252c%22/%3E%3Ctext x=%2232%22 y=%2244%22 font-family=%22Georgia%22 font-size=%2234%22 fill=%22%23f1efea%22 text-anchor=%22middle%22%3ES%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600&family=Cormorant+Garamond:wght@300;400&display=swap" rel="stylesheet">
@@ -560,6 +567,31 @@ function viewSettings(){
 }
 
 /* ---------- account ---------- */
+/* ---------- notifications on this device ---------- */
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const standalone=window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const pushOK="serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+let swReg=null;if("serviceWorker" in navigator)navigator.serviceWorker.register("/admin-sw.js",{scope:"/admin"}).then(r=>swReg=r).catch(()=>{});
+function b64u(s){const p="=".repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+function pushCard(){
+  const box=h("div",{class:"card grid",style:"max-width:620px;margin-bottom:16px"});
+  const draw=async()=>{
+    box.innerHTML="";box.append(h("h3",{},"Notifications sur ce téléphone"));
+    if(isIOS&&!standalone){box.append(h("p",{class:"muted small",style:"margin:0"},"Sur iPhone, installez d’abord l’app : touchez le bouton Partager de Safari, puis « Sur l’écran d’accueil ». Ouvrez ensuite SARE depuis l’icône et revenez ici."));return}
+    if(!pushOK){box.append(h("p",{class:"muted small",style:"margin:0"},"Ce navigateur ne gère pas les notifications. Utilisez Safari sur iPhone (iOS 16.4 ou plus) ou Chrome sur Android et ordinateur."));return}
+    if(Notification.permission==="denied"){box.append(h("p",{class:"muted small",style:"margin:0"},"Les notifications sont bloquées pour SARE. Autorisez-les dans les réglages du téléphone (Réglages › Notifications › SARE), puis revenez ici."));return}
+    const reg=swReg||await navigator.serviceWorker.ready;const sub=await reg.pushManager.getSubscription();
+    box.append(h("p",{class:"muted small",style:"margin:0"},"Recevez une alerte à chaque nouvelle demande de réservation et à chaque acompte payé en ligne."));
+    if(sub){box.append(h("div",{class:"bar"},h("span",{class:"pill on"},"Activées sur cet appareil"),
+      h("button",{class:"btn sm line",onclick:async()=>{await api("push/test",{body:{}});toast("Notification de test envoyée")}},"Envoyer un test"),
+      h("button",{class:"btn sm ghost",onclick:async()=>{await api("push/unsubscribe",{body:{endpoint:sub.endpoint}});await sub.unsubscribe();draw()}},"Désactiver")))}
+    else box.append(h("div",{},h("button",{class:"btn",onclick:async()=>{
+      try{const perm=await Notification.requestPermission();if(perm!=="granted"){draw();return}
+        const {key}=await api("push/key");const s2=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(key)});
+        await api("push/subscribe",{body:{sub:s2.toJSON()}});toast("Notifications activées");draw()}catch(e){toast("Impossible d’activer : "+e.message)}}},"Activer les notifications")));
+  };
+  draw();return box;
+}
 function viewMe(){
   const cur=h("input",{type:"password",autocomplete:"current-password"}),nw=h("input",{type:"password",autocomplete:"new-password"}),err=h("div",{class:"err"});
   const ical=S.data.me.ical;
@@ -571,7 +603,7 @@ function viewMe(){
         h("button",{class:"btn sm ghost",onclick:async()=>{if(!confirm("Désactiver ce lien ? Les agendas abonnés ne seront plus mis à jour."))return;await api("ical",{body:{off:true}});load()}},"Désactiver")),
       h("p",{class:"small muted",style:"margin:0"},"Ce lien est personnel : ne le partagez pas.")]
     :h("div",{},h("button",{class:"btn",onclick:async()=>{await api("ical",{body:{}});await load()}},"Activer la synchronisation")));
-  return [topBar(ROLE[role()],S.data.me.name||"Mon compte"),syncCard,
+  return [topBar(ROLE[role()],S.data.me.name||"Mon compte"),role()==="captain"?null:pushCard(),syncCard,
     h("div",{class:"card grid",style:"max-width:460px"},h("div",{},h("div",{class:"eyebrow"},"Connecté"),h("div",{},S.data.me.email)),
       h("h3",{},"Changer mon mot de passe"),field("Mot de passe actuel",cur),field("Nouveau (8 caractères min.)",nw),err,
       h("div",{class:"bar"},h("button",{class:"btn",onclick:async()=>{err.textContent="";try{await api("password",{body:{current:cur.value,next:nw.value}});toast("Mot de passe modifié");cur.value=nw.value=""}catch(e){err.textContent=e.message}}},"Enregistrer"),

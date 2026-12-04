@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import webpush from "web-push";
 import * as tpl from "./mailtpl.js";
 
 const ROLES = ["owner", "concierge", "captain"];
@@ -206,6 +207,29 @@ export function init(c) {
     save(); console.log("backoffice: owner account created for", c.NOTIFY_TO);
   }
   setInterval(backupTick, 3600e3); setTimeout(backupTick, 60e3);
+  initPush();
+}
+/* ---------- push notifications (installed back office app) ---------- */
+let VAPID = null;
+function initPush() {
+  const f = path.join(ctx.DATA_DIR, "vapid.json");
+  try { VAPID = JSON.parse(fs.readFileSync(f, "utf8")); } catch { VAPID = webpush.generateVAPIDKeys(); fs.writeFileSync(f, JSON.stringify(VAPID)); }
+  webpush.setVapidDetails("mailto:" + (ctx.NOTIFY_TO || "contact@sare-exclusive.com"), VAPID.publicKey, VAPID.privateKey);
+}
+async function pushTo(users, payload) {
+  const data = JSON.stringify(payload); let dirty = false;
+  await Promise.all(users.flatMap(u => (u.push || []).map(async sub => {
+    try { await webpush.sendNotification(sub, data, { TTL: 86400, urgency: "high" }); }
+    catch (e) { if (e.statusCode === 404 || e.statusCode === 410) { u.push = u.push.filter(x => x.endpoint !== sub.endpoint); dirty = true; } else console.error("push", e.statusCode || "", e.message); }
+  })));
+  if (dirty) save();
+}
+const pushStaff = (roles, payload) => pushTo(db.users.filter(u => u.active !== false && roles.includes(u.role) && u.push?.length), payload);
+export async function pushNewRequest(r) {
+  const tender = r.type === "tender";
+  const when = tender ? [r.from, r.to].filter(Boolean).join(" → ") : (r.date || "");
+  const guests = r.guests ? ` · ${r.guests} pers.` : "";
+  await pushStaff(["owner", "concierge"], { title: `Nouvelle demande · ${tender ? "Tender" : "Day charter"}`, body: `${r.name || "Client"}${when ? " · " + when : ""}${guests}`, url: "/admin#req", tag: "req-" + (r.ref || r.receivedAt) });
 }
 export function onPaid(key, amount, pay) {
   if (!key?.startsWith("bk:")) return;
@@ -214,6 +238,7 @@ export function onPaid(key, amount, pay) {
   b.payments ||= []; b.payments.push({ date: now().slice(0, 10), amount: base, method: "Stripe", note: "Acompte carte en ligne" + (pay?.fee ? ` (+${pay.fee} € de frais carte)` : "") });
   if (b.status === "option") b.status = "confirmed";
   b.updatedAt = now(); save();
+  pushStaff(["owner", "concierge"], { title: "Acompte reçu", body: `${b.client?.name || b.clientName || "Client"} · ${base} €`, url: "/admin#book", tag: "pay-" + b.id }).catch(() => {});
 }
 export function bookingForKey(key) { return key?.startsWith("bk:") ? db.bookings.find(x => x.id === key.slice(3)) : null; }
 
@@ -257,6 +282,19 @@ export async function handle(req, res, url, ip) {
       Object.assign(u, hash(String(b.next))); u.sv = (u.sv || 0) + 1; save(); setCookie(res, makeSession(u), 30 * 86400); return json(res, 200, { ok: true });
     }
 
+    if (p === "/api/admin/push/key" && m === "GET") return json(res, 200, { key: VAPID?.publicKey || null, on: (u.push || []).length });
+    if (p === "/api/admin/push/subscribe" && m === "POST") {
+      const b = await body(req); const sub = b.sub;
+      if (!sub?.endpoint || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) return json(res, 400, { error: "Abonnement invalide." });
+      u.push = (u.push || []).filter(x => x.endpoint !== sub.endpoint); u.push.push({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth }, ua: String(req.headers["user-agent"] || "").slice(0, 120), at: now() });
+      if (u.push.length > 8) u.push = u.push.slice(-8); save(); return json(res, 200, { ok: true });
+    }
+    if (p === "/api/admin/push/unsubscribe" && m === "POST") {
+      const b = await body(req); u.push = (u.push || []).filter(x => x.endpoint !== b.endpoint); save(); return json(res, 200, { ok: true });
+    }
+    if (p === "/api/admin/push/test" && m === "POST") {
+      await pushTo([u], { title: "SARE", body: "Les notifications fonctionnent sur cet appareil.", url: "/admin" }); return json(res, 200, { ok: true });
+    }
     if (p === "/api/admin/ical" && m === "POST") {
       const b = await body(req);
       u.icalToken = b.off ? null : crypto.randomBytes(24).toString("base64url"); save();
