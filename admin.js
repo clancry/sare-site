@@ -152,6 +152,12 @@ function frame(title, body) {
 const button = (href, label) => `<a href="${esc(href)}" style="display:inline-block;margin-top:18px;padding:13px 22px;background:#25252c;color:#f1efea;text-decoration:none;font:600 11px Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase">${esc(label)}</a>`;
 const ROLE_FR = { owner: "propriétaire", concierge: "concierge", captain: "capitaine" };
 async function sendMail(to, subject, html, text) { if (!ctx.mailer) return false; try { await ctx.mailer.sendMail({ from: ctx.MAIL_FROM, to, subject, html, text }); return true; } catch (e) { console.error("admin mail", e.message); return false; } }
+function resetMail(u) {
+  const link = `${ctx.SITE}/admin#reset=${u.resetToken}`;
+  return sendMail(u.email, "SARE · Réinitialiser votre mot de passe", frame(`Bonjour ${u.name || ""},`,
+    `<p>Vous avez demandé à réinitialiser votre mot de passe du back office SARE.</p>${button(link, "Choisir un nouveau mot de passe")}<p style="font-size:12px;color:#7a7d86;margin-top:22px">Ce lien est valable 1 heure. Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail : votre mot de passe actuel reste valable.</p>`),
+    `Réinitialisez votre mot de passe du back office SARE (lien valable 1 heure) : ${link}`);
+}
 function inviteMail(u, by) {
   const link = `${ctx.SITE}/admin#invite=${u.inviteToken}`;
   return sendMail(u.email, "SARE · Votre accès au back office", frame(`Bonjour ${u.name || ""},`,
@@ -260,6 +266,21 @@ export async function handle(req, res, url, ip) {
       const b = await body(req); const u = db.users.find(x => x.email === String(b.email || "").trim().toLowerCase() && x.active !== false);
       if (!u || !check(String(b.password || ""), u)) return json(res, 401, { error: "E-mail ou mot de passe incorrect." });
       u.lastLogin = now(); save(); setCookie(res, makeSession(u), 30 * 86400); return json(res, 200, { ok: true });
+    }
+    if (p === "/api/admin/forgot" && m === "POST") {
+      if (throttled(ip)) return json(res, 429, { error: "Trop d'essais, réessayez dans 15 minutes." });
+      const b = await body(req); const u = db.users.find(x => x.email === String(b.email || "").trim().toLowerCase() && x.active !== false && x.hash);
+      if (u) { u.resetToken = crypto.randomBytes(24).toString("base64url"); u.resetExp = Date.now() + 3600e3; save(); await resetMail(u); }
+      return json(res, 200, { ok: true });
+    }
+    const rs = p.match(/^\/api\/admin\/reset\/([\w-]{20,})$/);
+    if (rs) {
+      const u = db.users.find(x => x.resetToken === rs[1] && x.resetExp > Date.now() && x.active !== false);
+      if (!u) return json(res, 404, { error: "Lien expiré ou déjà utilisé. Refaites une demande depuis l’écran de connexion." });
+      if (m === "GET") return json(res, 200, { email: u.email, name: u.name });
+      const b = await body(req); if (String(b.password || "").length < 8) return json(res, 400, { error: "8 caractères minimum." });
+      Object.assign(u, hash(String(b.password)), { resetToken: null, resetExp: null, lastLogin: now() }); u.sv = (u.sv || 0) + 1; save();
+      setCookie(res, makeSession(u), 30 * 86400); return json(res, 200, { ok: true });
     }
     if (p === "/api/admin/logout") { setCookie(res, "", 0); return json(res, 200, { ok: true }); }
     const inv = p.match(/^\/api\/admin\/invite\/([\w-]{20,})$/);

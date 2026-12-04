@@ -190,10 +190,26 @@ function go(v){S.view=v;location.hash=v;render();window.scrollTo(0,0)}
 
 /* ---------- login / invite ---------- */
 function loginView(){
-  const inv=(location.hash.match(/invite=([\w-]+)/)||[])[1];
+  const inv=(location.hash.match(/invite=([\w-]+)/)||[])[1],rst=(location.hash.match(/reset=([\w-]+)/)||[])[1];
   const box=h("div",{class:"box"},h("div",{class:"brand"},"SARE",h("small",{},"CARIBBEAN BREEZE · BACK OFFICE")));
   const err=h("div",{class:"err"});
-  if(inv){
+  if(rst){
+    const pw=h("input",{type:"password",minlength:8,required:true,autocomplete:"new-password"}),pw2=h("input",{type:"password",required:true,autocomplete:"new-password"});
+    const sub=h("p",{class:"muted small",style:"text-align:center;margin:0"},"Chargement…");
+    fetch("/api/admin/reset/"+rst).then(r=>r.json()).then(j=>{sub.textContent=j.error?j.error:`${j.email} · choisissez un nouveau mot de passe.`});
+    const f=h("form",{class:"grid",onsubmit:async e=>{e.preventDefault();err.textContent="";if(pw.value!==pw2.value){err.textContent="Les mots de passe ne correspondent pas.";return}
+      const r=await fetch("/api/admin/reset/"+rst,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:pw.value})});const j=await r.json();
+      if(!r.ok){err.textContent=j.error;return}history.replaceState(null,"","/admin");load();toast("Mot de passe modifié")}},
+      h("div",{class:"f"},h("label",{},"Nouveau mot de passe (8 caractères min.)"),pw),h("div",{class:"f"},h("label",{},"Confirmer"),pw2),err,h("button",{class:"btn"},"Enregistrer et me connecter"));
+    box.append(h("h2",{style:"text-align:center"},"Nouveau mot de passe"),sub,f);
+  } else if(S.forgot){
+    const em=h("input",{type:"email",required:true,autocomplete:"username"});const done=h("p",{class:"muted small",style:"text-align:center;margin:0"},"Indiquez votre e-mail : vous recevrez un lien pour choisir un nouveau mot de passe.");
+    const f=h("form",{class:"grid",onsubmit:async e=>{e.preventDefault();err.textContent="";
+      const r=await fetch("/api/admin/forgot",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:em.value})});const j=await r.json().catch(()=>({}));
+      if(!r.ok){err.textContent=j.error||"Erreur";return}f.replaceWith(h("p",{style:"text-align:center"},"Si un compte existe pour cette adresse, un e-mail vient de partir. Pensez à regarder dans les spams. Le lien est valable 1 heure."))}},
+      h("div",{class:"f"},h("label",{},"E-mail"),em),err,h("button",{class:"btn"},"Recevoir le lien"));
+    box.append(h("h2",{style:"text-align:center"},"Mot de passe oublié"),done,f,h("a",{href:"#",class:"small muted",style:"text-align:center;display:block;margin-top:14px",onclick:e=>{e.preventDefault();S.forgot=false;render()}},"← Retour à la connexion"));
+  } else if(inv){
     const pw=h("input",{type:"password",minlength:8,required:true,autocomplete:"new-password"}),pw2=h("input",{type:"password",required:true,autocomplete:"new-password"});
     const title=h("h2",{style:"text-align:center"},"Bienvenue à bord");const sub=h("p",{class:"muted small",style:"text-align:center;margin:0"},"Chargement…");
     fetch("/api/admin/invite/"+inv).then(r=>r.json()).then(j=>{sub.textContent=j.error?j.error:`${j.name||j.email} · ${ROLE[j.role]||""}. Choisissez votre mot de passe.`});
@@ -208,7 +224,7 @@ function loginView(){
       const r=await fetch("/api/admin/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:em.value,password:pw.value})});const j=await r.json();
       if(!r.ok){err.textContent=j.error;return}load()}},
       h("div",{class:"f"},h("label",{},"E-mail"),em),h("div",{class:"f"},h("label",{},"Mot de passe"),pw),err,h("button",{class:"btn"},"Se connecter"));
-    box.append(f);
+    box.append(f,h("a",{href:"#",class:"small muted",style:"text-align:center;display:block;margin-top:14px",onclick:e=>{e.preventDefault();S.forgot=true;render()}},"Mot de passe oublié ?"));
   }
   return h("div",{class:"login"},box);
 }
@@ -611,9 +627,9 @@ function viewMe(){
 }
 
 /* ---------- boot ---------- */
-const hv=location.hash.slice(1);if(hv&&!hv.startsWith("invite="))S.view=hv;
-window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(S.data&&v&&v!==S.view&&!v.startsWith("invite=")){S.view=v;render()}});
-if(location.hash.startsWith("#invite="))render();else load();
+const hv=location.hash.slice(1);if(hv&&!/^(invite|reset)=/.test(hv))S.view=hv;
+window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(S.data&&v&&v!==S.view&&!/^(invite|reset)=/.test(v)){S.view=v;render()}});
+if(/^#(invite|reset)=/.test(location.hash))render();else load();
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closePanel()});
 </script>
 </body>
