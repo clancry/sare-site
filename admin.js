@@ -320,7 +320,8 @@ export async function handle(req, res, url, ip) {
         const to = (it.replyTo?.address || it.from.address); if (!/@/.test(to)) return json(res, 400, { error: "Adresse de l’expéditeur inconnue." });
         const subject = /^re\s*:/i.test(it.subject) ? it.subject : "Re: " + it.subject;
         const quoted = `\n\n— Le ${new Date(it.date).toLocaleString("fr-FR", { timeZone: "America/Puerto_Rico" })}, ${it.from.name || it.from.address} a écrit :\n` + it.text.split("\n").slice(0, 80).map(l => "> " + l).join("\n");
-        await ctx.mailer.sendMail({ from: ctx.MAIL_FROM, to, subject, text: text + quoted, inReplyTo: it.msgId || undefined, references: [...(it.refs || []), it.msgId].filter(Boolean).join(" ") || undefined });
+        const sig = `\n\n--\n${u.name || "SARE"}\nSARE · Caribbean Breeze\n${u.phone || "+1 954 955 1740"} · contact@sare-exclusive.com\nwww.sare-exclusive.com`;
+        await ctx.mailer.sendMail({ from: ctx.MAIL_FROM, to, subject, text: text + sig + quoted, inReplyTo: it.msgId || undefined, references: [...(it.refs || []), it.msgId].filter(Boolean).join(" ") || undefined });
         mb.addReply(it.uid, { at: now(), by: u.name || u.email, text }); if (!it.seen) await mb.markSeen(it.uid);
         return json(res, 200, { ok: true });
       }
